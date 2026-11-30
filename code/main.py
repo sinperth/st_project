@@ -1,11 +1,12 @@
 import streamlit as st
 import pandas as pd
+import plotly.express as px
 import io
 
 # 페이지 기본 설정
 st.set_page_config(page_title="항공편 지연 데이터 대시보드", page_icon="✈️", layout="wide")
 
-# 원본 데이터 (탭 분리 문자열)
+# 원본 데이터
 DATA_STRING = """일자	일 강수량 (mm)	최대 풍속 (m/s)	날씨 특징	총 운항편	지연편	지연율 (%)	주된 지연 사유
 2024-01-18	0	14	겨울철 강풍	420	185	44	기상(바람)
 2024-02-15	15	16.5	봄철 강풍 및 비	410	210	51.2	기상(바람/비)
@@ -55,20 +56,17 @@ DATA_STRING = """일자	일 강수량 (mm)	최대 풍속 (m/s)	날씨 특징	총
 
 @st.cache_data
 def load_data():
-    # 텍스트 데이터를 pandas DataFrame으로 변환
     df = pd.read_csv(io.StringIO(DATA_STRING), sep='\t')
     df['일자'] = pd.to_datetime(df['일자'])
-    # 분석을 위한 연도, 월 컬럼 추가
     df['연도'] = df['일자'].dt.year
     df['월'] = df['일자'].dt.month
     return df
 
 df = load_data()
 
-st.title("✈️ 항공편 기상 및 지연 현황 분석 (2024~2026)")
-st.markdown("특정 일자의 기상 조건(강수량, 풍속)과 항공편 지연 간의 상관관계를 보여주는 대시보드입니다.")
+st.title("✈️ 항공편 기상 및 지연 현황 대시보드")
 
-# 상단 요약 지표 (Metrics)
+# 상단 요약 지표
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("총 분석 일수", f"{len(df)}일")
 col2.metric("평균 지연율", f"{df['지연율 (%)'].mean():.1f}%")
@@ -77,23 +75,35 @@ col4.metric("평균 운항편", f"{int(df['총 운항편'].mean())}편")
 
 st.divider()
 
-# 시각화 1: 시계열 지연율 차트
-st.subheader("📈 일자별 지연율 추이")
-chart_data = df.set_index('일자')[['지연율 (%)']]
-st.line_chart(chart_data)
+# 시각화 1: 시계열 지연율 및 사유 차트 (Plotly)
+st.subheader("📈 일자별 지연율 및 지연 사유 추이")
+fig_line = px.line(df, x='일자', y='지연율 (%)', markers=True,
+                   hover_data={'주된 지연 사유': True, '날씨 특징': True},
+                   labels={'지연율 (%)': '지연율 (%)', '일자': '날짜'})
+# 적정 y축 범위 설정 (0~100%)
+fig_line.update_layout(yaxis_range=[0, 100], hovermode="x unified")
+st.plotly_chart(fig_line, use_container_width=True)
 
 col_a, col_b = st.columns(2)
 
 with col_a:
-    # 시각화 2: 기상 조건과 지연율의 관계 (산점도)
-    st.subheader("🌪️ 최대 풍속 vs 지연율")
-    st.scatter_chart(df, x='최대 풍속 (m/s)', y='지연율 (%)', color='일 강수량 (mm)', size='총 운항편')
+    # 시각화 2: 지연 사유별 지연율 분포 및 이상치 확인 (Box Plot)
+    st.subheader("📦 지연 사유별 지연율 분포 (이상치 확인)")
+    # 사유가 너무 다양하므로 보기 좋게 박스플롯 생성 (모든 점(Points)을 함께 표시해 이상치 직관적 확인)
+    fig_box = px.box(df, x='주된 지연 사유', y='지연율 (%)', points="all",
+                     hover_data={'일자': True, '최대 풍속 (m/s)': True, '일 강수량 (mm)': True},
+                     color='주된 지연 사유')
+    fig_box.update_layout(yaxis_range=[0, 100], showlegend=False)
+    st.plotly_chart(fig_box, use_container_width=True)
 
 with col_b:
-    # 시각화 3: 지연 사유별 데이터
-    st.subheader("⚠️ 주된 지연 사유 분포")
-    reason_counts = df['주된 지연 사유'].value_counts()
-    st.bar_chart(reason_counts)
+    # 시각화 3: 지연 사유별 빈도
+    st.subheader("⚠️ 주된 지연 사유 발생 건수")
+    reason_counts = df['주된 지연 사유'].value_counts().reset_index()
+    reason_counts.columns = ['지연 사유', '발생 건수']
+    fig_bar = px.bar(reason_counts, x='지연 사유', y='발생 건수', text='발생 건수')
+    fig_bar.update_traces(textposition='outside')
+    st.plotly_chart(fig_bar, use_container_width=True)
 
 st.divider()
 
